@@ -2,21 +2,22 @@
 #include "SparkFun_Qwiic_Twist_Arduino_Library.h" //Click here to get the library: http://librarymanager/All#SparkFun_Twist
 #include <Servo.h>
 #include "SparkFun_Qwiic_Keypad_Arduino_Library.h" //Click here to get the library: http://librarymanager/All#SparkFun_keypad
+#include <SerLCD.h> //Click here to get the library: http://librarymanager/All#SparkFun_SerLCD
 
 // Component Addresses
 TWIST twist; 
 Servo myservo;
 KEYPAD keypad1;
+SerLCD lcd;
 const word cipherPin[] = {A0, A1, A2, A3};
 
-const int targetCombo[] = {5, -4, 8}; // Correct combination
+const int targetCombo[] = {-10, 8, -16}; // Correct combination: >5 <8 >8
 int currentStep = 0;
 long lastCount = 0;
 int dialPos = 0; // Current position
 int pos = 0;
 
-
-const int keyCode[] = {1, 2, 3, 4}; // the correct keyCode.
+const int keyCode[] = {8, 6, 4, 1}; // the correct keyCode.
 const int cipher[2][4] = {{1, 2, 1, 5},
                           {3, 1, 1, 2}};
 int userEntry[] = {0, 0, 0, 0}; // used to store the presses coming in from user
@@ -26,8 +27,10 @@ boolean userIsActive = false; // used to know when a user is active and therefor
 #define TIMEOUT 300 // 100s of milliseconds, used to reset input. 30 equates to 3 second.
 byte timeOutCounter = 0; // variable this is incremented to keep track of timeouts.
 
-
-
+int fuseTime = 300;
+int cycleTime = 0;
+bool armed = true;
+bool detonated = false;
 
 void setup() {
   // put your setup code here, to run once:
@@ -43,6 +46,7 @@ void setup() {
   twist.setColor(255, 255, 255); 
   lastCount = twist.getCount();
   myservo.attach(9);
+  myservo.write(90);
 
   // Cipher Setup
   if (keypad1.begin(Wire1, 0x4b) == false)
@@ -53,12 +57,34 @@ void setup() {
   //Serial.print("Initialized. Firmware Version: ");
   //Serial.println(keypad1.getVersion());
   //Serial.println("\n\r\n\rPlease type in the correct 4 digit KeyCode (Press '#' to enter or '*' to clear):");
+
+  // Screen Setup
+  // if (lcd.begin(Wire1, 0x72) == false)){
+  //   Serial.println("LCD does not appear to be connected. Please check wiring. Freezing...");
+  //   while (1);
+  // }
+  delay(1000);
+  lcd.begin(Wire1, 0x72);
+  lcd.setBacklight(255, 255, 255); //Set backlight to bright white
+  lcd.print("---CASE BREAK---");
+  delay(5000);
+  lcd.clear();
+  lcd.setBacklight(255, 0, 0);
+  lcd.print("*----Armed----*");
+  delay(2000);
+  lcd.clear(); //Clear the display - this moves the cursor to home position as well
+  lcd.setBacklight(255, 255, 255);
+  lcd.print("Time left...");
+
+  cycleTime = millis();
 }
 
 void loop() {
   comboEntry();
-  keypadEntry();
-  
+  if (!detonated){
+    keypadEntry();
+    refreshLCD();
+  }
 }
 
 // Run code for safe
@@ -74,13 +100,20 @@ void comboEntry(){
   }
 
   if (abs(dialPos) >= 72){
-    int reset = 5;
+    int reset = 2;
     Serial.println("Resetting... Please move knob to 0.");
     while (reset > 0){
-      twist.setColor(255, 255, 0);
-      delay(500);
       twist.setColor(0, 0, 0);
-      delay(500);
+      lcd.clear();
+      lcd.setBacklight(0, 0, 0);
+      lcd.print("Reseting...");
+      delay(2000);
+
+      twist.setColor(255, 255, 0);
+      lcd.clear();
+      lcd.setBacklight(255, 255, 0);
+      lcd.print("Reseting...");
+      delay(2000);
       reset--;
     }
     currentCount = twist.getCount();
@@ -88,8 +121,19 @@ void comboEntry(){
     diff = 0;
     dialPos = 0;
     currentStep = 0;
+    myservo.write(90);
+    detonated = false;
+    fuseTime = 300;
+    armed = true;
     Serial.println("Reset!");
+    lcd.clear();
+    lcd.setBacklight(255, 0, 0);
+    lcd.print("*----Armed-----*");
+    delay(2000);
     twist.setColor(255, 255, 255);
+    lcd.clear();
+    lcd.setBacklight(255, 255, 255);
+    refreshLCD();
   }
   else {
     // Hot or cold feedback
@@ -107,18 +151,13 @@ void comboEntry(){
       currentStep++;
       twist.setColor(0, 255, 255); // Cyan for progress
       delay(300);
+
+      // Last number
       if(currentStep >= sizeof(targetCombo)/sizeof(targetCombo[0])){
         Serial.println("UNLOCKED!");
         twist.setColor(0, 255, 0); // Green = Unlocked
-        delay(5000); // Keep unlocked for 5 seconds
-        for (pos = 0; pos <= 90; pos += 1) { // goes from 0 degrees to 180 degrees
-          // in steps of 1 degree
-          myservo.write(pos);              // tell servo to go to position in variable 'pos'
-          delay(15);                       // waits 15ms for the servo to reach the position
-        }
-        // Reset lock
-        currentStep = 0;
-        twist.setColor(255, 255, 255); // Back to White
+        myservo.write(0);
+        delay(5000);
       }
     }
     // Incorrect Entry
@@ -238,15 +277,25 @@ void keypadEntry()
     {
       if (memcmp(userEntry, keyCode, sizeof(keyCode)) == 0)
       {
-        Serial.println();
+        armed = false;
         Serial.println("Keycode correct. Wahooooooooooo!");
-        delay(1000);
+        Serial.println();
+        lcd.clear();
+        lcd.setBacklight(0, 255, 0);
+        lcd.print(">--Disarmed!--<");
+        delay(2000);
       }
       else
       {
         Serial.println();
+        lcd.clear();
+        lcd.setBacklight(255, 0, 0);
+        // delay(10);
         Serial.println("Keycode INCORRECT.");
-        delay(1000);
+        lcd.print("INCORRECT");
+        delay(2000);
+        lcd.setBacklight(255, 255, 255);
+        refreshLCD();
       }
       userIsActive = false; // don't display timeout stuff.
       userEntryIndex = 0; // reset
@@ -333,4 +382,39 @@ void printEntry()
     Serial.print(userEntry[i]);
   }
   //Serial.println();
+}
+
+void refreshLCD()
+{
+  lcd.clear();
+  // Print out timer
+  lcd.setCursor(0,0);
+  lcd.print("Time left: ");
+  lcd.print(fuseTime);
+  // Print out code entry
+  lcd.setCursor(0,1);
+  
+  if (armed){
+    // lcd.print("Code: ");
+    for (int i = 0 ; i < sizeof(userEntry)/sizeof(userEntry[0]) ; i++)
+    {
+      lcd.print(" ");
+      lcd.print(userEntry[i]);
+    }
+
+    if (fuseTime == 0) {
+      lcd.clear();
+      lcd.setBacklight(255, 0, 0);
+      lcd.print("    *Boom!*");
+      detonated = true;
+    }
+    if (millis() - cycleTime >= 1000){
+      fuseTime--;
+      cycleTime = millis();
+    }
+  }
+  else{
+    lcd.print("---Disarmed!---");
+    delay(500);
+  }
 }

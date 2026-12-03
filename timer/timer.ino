@@ -58,8 +58,6 @@ void loop () {
   lcd.print(timer);
   lcd.print(" ");
 
-  
-
   if (timer == 0) {
     lcd.clear();
     lcd.print("Boom!");
